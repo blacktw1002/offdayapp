@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ZenLeaf 請假管理</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  
+  <!-- Babel Standalone -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Tailwind Config -->
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans TC"', 'sans-serif'],
+          },
+          colors: {
+            'zen-bg': '#f9f8f6',
+            'zen-card': '#ffffff',
+            'zen-text': '#4a4a4a',
+            'zen-muted': '#9ca3af',
+          },
+          animation: {
+            'fade-in': 'fadeIn 0.5s ease-out',
+            'spin-slow': 'spin 3s linear infinite',
+          },
+          keyframes: {
+            fadeIn: {
+              '0%': { opacity: '0', transform: 'translateY(10px)' },
+              '100%': { opacity: '1', transform: 'translateY(0)' },
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Global Styles -->
+  <style>
+    body {
+      background-color: #f9f8f6;
+      color: #4a4a4a;
+      -webkit-font-smoothing: antialiased;
+      overscroll-behavior-y: none;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+        display: none;
+    }
+    .no-scrollbar {
+        -ms-overflow-style: none;
+        scrollbar-width: none;
+    }
+    .pb-safe {
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    /* Loading Spinner */
+    .loader {
+      border: 3px solid #f3f3f3;
+      border-radius: 50%;
+      border-top: 3px solid #78716c;
+      width: 24px;
+      height: 24px;
+      -webkit-animation: spin 1s linear infinite; /* Safari */
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+  </style>
+
+  <!-- Import Map: Consolidate all React dependencies to a single source (esm.sh) to avoid version conflicts -->
+  <script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.2.0",
+    "react-dom": "https://esm.sh/react-dom@18.2.0",
+    "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+    "lucide-react": "https://esm.sh/lucide-react@0.344.0?external=react",
+    "recharts": "https://esm.sh/recharts@2.12.2?external=react,react-dom",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/"
+  }
+}
+</script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- Application Logic -->
+  <script type="text/babel" data-type="module">
+    import React, { useState, useEffect, useMemo, useCallback } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { 
+      Briefcase, Wrench, Users, UserCog, Monitor, 
+      CalendarDays, AlertCircle, 
+      ChevronLeft, ChevronRight, User, 
+      PieChart as PieChartIcon, Info, 
+      Trash2, Palette, Type, 
+      Plus, BarChart2, Settings, Calendar,
+      RefreshCw, Link as LinkIcon, Save, Loader2
+    } from 'lucide-react';
+    import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+
+    // --- Types (Enum defined as objects/constants for Babel standalone compatibility) ---
+    const Department = {
+      SALES: '業務部',
+      MAINTENANCE: '維修部',
+      ADMIN: '內勤人員',
+      HR: '人資部',
+      IT: '資訊部',
+    };
+
+    const LeaveType = {
+      ANNUAL: '特休',
+      PERSONAL: '事假',
+      SICK: '病假',
+      OFFICIAL: '公假',
+      OTHER: '其他',
+    };
+
+    // --- Constants ---
+    const DEPARTMENT_CONFIG = {
+      [Department.SALES]: { color: 'bg-blue-100 text-blue-700', icon: Briefcase },
+      [Department.MAINTENANCE]: { color: 'bg-orange-100 text-orange-700', icon: Wrench },
+      [Department.ADMIN]: { color: 'bg-stone-100 text-stone-700', icon: Users },
+      [Department.HR]: { color: 'bg-pink-100 text-pink-700', icon: UserCog },
+      [Department.IT]: { color: 'bg-indigo-100 text-indigo-700', icon: Monitor },
+    };
+
+    const LEAVE_TYPE_CONFIG = {
+      [LeaveType.ANNUAL]: { color: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+      [LeaveType.PERSONAL]: { color: 'bg-yellow-100 text-yellow-700 border-yellow-200' },
+      [LeaveType.SICK]: { color: 'bg-red-100 text-red-700 border-red-200' },
+      [LeaveType.OFFICIAL]: { color: 'bg-purple-100 text-purple-700 border-purple-200' },
+      [LeaveType.OTHER]: { color: 'bg-gray-100 text-gray-700 border-gray-200' },
+    };
+
+    const THEMES = [
+      { name: '禪意灰', value: 'stone', class: 'text-stone-600' },
+      { name: '天空藍', value: 'sky', class: 'text-sky-600' },
+      { name: '抹茶綠', value: 'teal', class: 'text-teal-600' },
+      { name: '櫻花粉', value: 'rose', class: 'text-rose-600' },
+    ];
+
+    // --- Components ---
+
+    // Button Component
+    const Button = ({ 
+      children, 
+      variant = 'primary', 
+      colorTheme, 
+      className = '', 
+      disabled = false,
+      isLoading = false,
+      ...props 
+    }) => {
+      const baseStyle = "px-4 py-2 rounded-lg font-medium transition-all duration-200 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100";
+      
+      const variants = {
+        primary: `bg-${colorTheme}-600 text-white shadow-md shadow-${colorTheme}-200 hover:bg-${colorTheme}-700`,
+        secondary: `bg-white text-${colorTheme}-600 border border-${colorTheme}-200 hover:bg-${colorTheme}-50`,
+        danger: "bg-red-50 text-red-600 border border-red-100 hover:bg-red-100",
+      };
+
+      return (
+        <button 
+          className={`${baseStyle} ${variants[variant]} ${className}`} 
+          disabled={disabled || isLoading}
+          {...props}
+        >
+          {isLoading && <Loader2 className="animate-spin" size={16} />}
+          {children}
+        </button>
+      );
+    };
+
+    // LeaveForm Component
+    const LeaveForm = ({ onSubmit, onCancel, colorTheme, isSubmitting }) => {
+      const [name, setName] = useState('');
+      const [department, setDepartment] = useState(Department.MAINTENANCE);
+      const [leaveType, setLeaveType] = useState(LeaveType.ANNUAL);
+      const [startDate, setStartDate] = useState('');
+      const [endDate, setEndDate] = useState('');
+      const [reason, setReason] = useState('');
+
+      // Auto-fill name if available in local storage
+      useEffect(() => {
+        const savedName = localStorage.getItem('zenleaf_username');
+        if (savedName) setName(savedName);
+      }, []);
+
+      const calculateDays = () => {
+        if (!startDate || !endDate) return 0;
+        const start = new Date(startDate);
+        const end = new Date(endDate);
+        if (isNaN(start.getTime()) || isNaN(end.getTime())) return 0;
+        const diffTime = Math.abs(end.getTime() - start.getTime());
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1; 
+        return diffDays > 0 ? diffDays : 0;
+      };
+
+      const days = calculateDays();
+
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        if (!name || !startDate || !endDate) return;
+        if (new Date(endDate) < new Date(startDate)) {
+          alert("結束日期不能早於開始日期");
+          return;
+        }
+
+        // Save name for next time
+        localStorage.setItem('zenleaf_username', name);
+
+        onSubmit({
+          name,
+          department,
+          leaveType,
+          startDate,
+          endDate,
+          days,
+          reason
+        });
+      };
+
+      return (
+        <div className="animate-fade-in p-4 pb-24">
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-100 overflow-hidden">
+            <div className={`bg-${colorTheme}-50 p-6 text-center border-b border-${colorTheme}-100`}>
+              <h2 className={`text-xl font-bold text-${colorTheme}-800 flex items-center justify-center gap-2`}>
+                <CalendarDays size={20} />
+                新增請假單
+              </h2>
+              <p className="text-sm text-stone-500 mt-1">請填寫詳細資訊</p>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-6 space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-stone-600">姓名</label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="w-full p-3 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-stone-300 transition-all"
+                    placeholder="請輸入姓名"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-stone-600">部門</label>
+                  <div className="flex flex-wrap gap-2">
+                    {Object.values(Department).map((dept) => (
+                      <button
+                        type="button"
+                        key={dept}
+                        onClick={() => setDepartment(dept)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+                          department === dept
+                            ? DEPARTMENT_CONFIG[dept].color + ' ring-2 ring-offset-1 ring-stone-200'
+                            : 'bg-stone-50 text-stone-400 hover:bg-stone-100'
+                        }`}
+                      >
+                        {dept}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-stone-600">假別</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {Object.values(LeaveType).map((type) => (
+                    <button
+                      type="button"
+                      key={type}
+                      onClick={() => setLeaveType(type)}
+                      className={`py-2 rounded-lg text-sm font-medium transition-all border ${
+                        leaveType === type
+                          ? LEAVE_TYPE_CONFIG[type].color
+                          : 'bg-white text-stone-400 border-stone-200 hover:bg-stone-50'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-stone-600">開始日期</label>
+                  <input
+                    type="date"
+                    required
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="w-full p-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-600 focus:outline-none focus:ring-2 focus:ring-stone-300"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-stone-600">結束日期</label>
+                  <input
+                    type="date"
+                    required
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="w-full p-3 bg-stone-50 border border-stone-200 rounded-xl text-stone-600 focus:outline-none focus:ring-2 focus:ring-stone-300"
+                  />
+                </div>
+              </div>
+
+              {days > 0 && (
+                <div className={`p-3 rounded-lg bg-${colorTheme}-50 text-${colorTheme}-700 flex items-center justify-between`}>
+                  <span className="text-sm font-medium">共計請假天數</span>
+                  <span className="text-lg font-bold">{days} 天</span>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-stone-600">事由 (選填)</label>
+                <textarea
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  className="w-full p-3 bg-stone-50 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-stone-300 transition-all h-24 resize-none"
+                  placeholder="請輸入請假原因..."
+                />
+              </div>
+
+              <div className="pt-4 flex gap-3">
+                 <Button type="button" variant="secondary" colorTheme={colorTheme} className="flex-1" onClick={onCancel} disabled={isSubmitting}>
+                    取消
+                 </Button>
+                 <Button type="submit" variant="primary" colorTheme={colorTheme} className="flex-1" isLoading={isSubmitting}>
+                    {isSubmitting ? '傳送中...' : '送出申請'}
+                 </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      );
+    };
+
+    // CalendarView Component
+    const CalendarView = ({ leaves, colorTheme, isLoading, onRefresh }) => {
+      const [currentDate, setCurrentDate] = useState(new Date());
+      const [selectedDept, setSelectedDept] = useState('ALL');
+
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth();
+
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const firstDayOfMonth = new Date(year, month, 1).getDay(); // 0 is Sunday
+
+      const prevMonth = () => setCurrentDate(new Date(year, month - 1, 1));
+      const nextMonth = () => setCurrentDate(new Date(year, month + 1, 1));
+
+      const calendarDays = useMemo(() => {
+        const days = [];
+        for (let i = 0; i < firstDayOfMonth; i++) {
+          days.push(null);
+        }
+        for (let i = 1; i <= daysInMonth; i++) {
+          days.push(i);
+        }
+        return days;
+      }, [year, month, daysInMonth, firstDayOfMonth]);
+
+      const getLeavesForDay = (day) => {
+        const target = new Date(year, month, day);
+        const targetTime = target.getTime();
+
+        return leaves.filter(leave => {
+          // Fix date parsing for Safari/iOS (yyyy-mm-dd works usually, but standardizing)
+          const start = new Date(leave.startDate).setHours(0,0,0,0);
+          const end = new Date(leave.endDate).setHours(0,0,0,0);
+          const deptMatch = selectedDept === 'ALL' || leave.department === selectedDept;
+          return targetTime >= start && targetTime <= end && deptMatch;
+        });
+      };
+
+      return (
+        <div className="space-y-4 pb-24 animate-fade-in relative">
+          
+          <div className="flex items-center justify-between px-2">
+            <button onClick={prevMonth} className="p-2 hover:bg-stone-200 rounded-full transition-colors">
+              <ChevronLeft className="text-stone-600" />
+            </button>
+            <div className="flex items-center gap-2">
+               <h2 className={`text-xl font-bold text-${colorTheme}-800`}>
+                 {year}年 {month + 1}月
+               </h2>
+               {isLoading && <Loader2 className="animate-spin text-stone-400" size={16} />}
+            </div>
+            <div className="flex gap-1">
+               <button onClick={onRefresh} className="p-2 hover:bg-stone-200 rounded-full transition-colors" title="重新整理">
+                 <RefreshCw size={18} className={`text-stone-600 ${isLoading ? 'animate-spin' : ''}`} />
+               </button>
+               <button onClick={nextMonth} className="p-2 hover:bg-stone-200 rounded-full transition-colors">
+                 <ChevronRight className="text-stone-600" />
+               </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto no-scrollbar pb-2">
+            <div className="flex gap-2 px-1">
+              <button
+                onClick={() => setSelectedDept('ALL')}
+                className={`px-3 py-1.5 rounded-full text-xs whitespace-nowrap font-medium transition-all ${
+                  selectedDept === 'ALL'
+                    ? `bg-${colorTheme}-600 text-white`
+                    : 'bg-white text-stone-500 border border-stone-200'
+                }`}
+              >
+                全部門
+              </button>
+              {Object.values(Department).map(dept => (
+                <button
+                  key={dept}
+                  onClick={() => setSelectedDept(dept)}
+                  className={`px-3 py-1.5 rounded-full text-xs whitespace-nowrap font-medium transition-all ${
+                    selectedDept === dept
+                      ? DEPARTMENT_CONFIG[dept].color + ' ring-2 ring-stone-200'
+                      : 'bg-white text-stone-500 border border-stone-200'
+                  }`}
+                >
+                  {dept}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-100 overflow-hidden min-h-[300px]">
+            {isLoading && leaves.length === 0 ? (
+               <div className="flex flex-col items-center justify-center h-64 text-stone-400 gap-2">
+                  <Loader2 className="animate-spin" size={32}/>
+                  <span className="text-xs">資料同步中...</span>
+               </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-7 border-b border-stone-100 bg-stone-50">
+                  {['日', '一', '二', '三', '四', '五', '六'].map((d, i) => (
+                    <div key={i} className={`py-3 text-center text-xs font-bold ${i === 0 || i === 6 ? 'text-stone-400' : 'text-stone-600'}`}>
+                      {d}
+                    </div>
+                  ))}
+                </div>
+                
+                <div className="grid grid-cols-7">
+                  {calendarDays.map((day, index) => {
+                    if (!day) return <div key={`pad-${index}`} className="h-24 bg-stone-50/30 border-b border-r border-stone-50" />;
+                    
+                    const dayLeaves = getLeavesForDay(day);
+                    const isToday = new Date().toDateString() === new Date(year, month, day).toDateString();
+
+                    return (
+                      <div 
+                        key={day} 
+                        className={`min-h-[6rem] border-b border-r border-stone-50 p-1 relative group hover:bg-stone-50 transition-colors ${isToday ? 'bg-stone-50' : ''}`}
+                      >
+                        <div className={`text-xs font-medium w-6 h-6 flex items-center justify-center rounded-full mb-1 ${isToday ? `bg-${colorTheme}-500 text-white` : 'text-stone-500'}`}>
+                          {day}
+                        </div>
+                        
+                        <div className="space-y-1">
+                          {dayLeaves.map((leave, idx) => (
+                             <div 
+                                key={leave.id || idx} 
+                                className={`text-[10px] px-1.5 py-0.5 rounded border truncate flex items-center gap-1 ${LEAVE_TYPE_CONFIG[leave.leaveType].color}`}
+                                title={`${leave.name} - ${leave.leaveType}`}
+                             >
+                                <span className="w-1 h-1 rounded-full bg-current opacity-50"></span>
+                                {leave.name}
+                             </div>
+                          ))}
+                          {dayLeaves.length > 3 && (
+                             <div className="text-[10px] text-stone-400 text-center">+ {dayLeaves.length - 3} 筆</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="mt-4">
+            <h3 className="text-sm font-bold text-stone-500 mb-2 px-2">本月請假列表</h3>
+            {leaves
+              .filter(l => {
+                  const start = new Date(l.startDate);
+                  const end = new Date(l.endDate);
+                  const monStart = new Date(year, month, 1);
+                  const monEnd = new Date(year, month + 1, 0);
+                  return (start <= monEnd && end >= monStart) && (selectedDept === 'ALL' || l.department === selectedDept);
+              })
+              .sort((a,b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime())
+              .map((leave, idx) => (
+                <div key={leave.id || idx} className="bg-white p-3 rounded-xl mb-2 shadow-sm border border-stone-50 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                     <div className={`w-10 h-10 rounded-full flex items-center justify-center ${DEPARTMENT_CONFIG[leave.department].color}`}>
+                        <User size={18} />
+                     </div>
+                     <div>
+                        <div className="font-bold text-stone-700 text-sm">{leave.name}</div>
+                        <div className="text-xs text-stone-400">{leave.startDate} ~ {leave.endDate}</div>
+                     </div>
+                  </div>
+                  <div className={`text-xs px-2 py-1 rounded border ${LEAVE_TYPE_CONFIG[leave.leaveType].color}`}>
+                     {leave.leaveType} {leave.days}天
+                  </div>
+                </div>
+            ))}
+            {!isLoading && leaves.length === 0 && <div className="text-center text-stone-400 text-sm py-8">本月無請假紀錄</div>}
+          </div>
+        </div>
+      );
+    };
+
+    // StatsView Component
+    const StatsView = ({ leaves, colorTheme }) => {
+      const personStats = useMemo(() => {
+        const stats = {};
+        leaves.forEach(leave => {
+          const key = `${leave.name}-${leave.department}`;
+          if (!stats[key]) {
+            stats[key] = { name: leave.name, days: 0, department: leave.department };
+          }
+          stats[key].days += leave.days;
+        });
+        return Object.values(stats).sort((a, b) => b.days - a.days);
+      }, [leaves]);
+
+      const CustomTooltip = ({ active, payload, label }) => {
+        if (active && payload && payload.length) {
+          return (
+            <div className="bg-white p-2 border border-stone-100 shadow-lg rounded-lg text-xs">
+              <p className="font-bold text-stone-700">{label}</p>
+              <p className={`text-${colorTheme}-600`}>共 {payload[0].value} 天</p>
+            </div>
+          );
+        }
+        return null;
+      };
+
+      return (
+        <div className="space-y-6 pb-24 animate-fade-in">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-stone-100">
+               <div className="text-xs text-stone-400 mb-1 flex items-center gap-1">
+                  <Info size={12}/> 總請假天數
+               </div>
+               <div className={`text-2xl font-bold text-${colorTheme}-600`}>
+                  {leaves.reduce((acc, curr) => acc + curr.days, 0)}
+               </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-stone-100">
+               <div className="text-xs text-stone-400 mb-1 flex items-center gap-1">
+                  <PieChartIcon size={12}/> 請假人數
+               </div>
+               <div className={`text-2xl font-bold text-${colorTheme}-600`}>
+                  {personStats.length}
+               </div>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-2xl shadow-sm border border-stone-100">
+            <h3 className="text-sm font-bold text-stone-700 mb-6 border-l-4 border-stone-300 pl-2">人員請假統計排行</h3>
+            <div className="h-64 w-full">
+              {personStats.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={personStats} layout="vertical" margin={{ left: 0, right: 30 }}>
+                    <XAxis type="number" hide />
+                    <YAxis 
+                        dataKey="name" 
+                        type="category" 
+                        width={60} 
+                        tick={{fontSize: 12, fill: '#78716c'}} 
+                        axisLine={false}
+                        tickLine={false}
+                    />
+                    <Tooltip content={<CustomTooltip />} cursor={{fill: 'transparent'}} />
+                    <Bar dataKey="days" barSize={20} radius={[0, 4, 4, 0]}>
+                      {personStats.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={entry.department === Department.SALES ? '#93c5fd' : entry.department === Department.MAINTENANCE ? '#fdba74' : '#d6d3d1'} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full flex items-center justify-center text-stone-300 text-sm">
+                   尚無資料
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-100 overflow-hidden">
+            <h3 className="text-sm font-bold text-stone-700 p-4 border-b border-stone-50 bg-stone-50/50">
+               個人年度統計
+            </h3>
+            <div className="divide-y divide-stone-50">
+               {personStats.map((p, idx) => (
+                  <div key={idx} className="p-4 flex items-center justify-between hover:bg-stone-50 transition-colors">
+                     <div className="flex items-center gap-3">
+                        <div className="w-6 h-6 rounded-full bg-stone-200 text-stone-500 text-xs flex items-center justify-center font-bold">
+                           {idx + 1}
+                        </div>
+                        <div>
+                           <div className="font-bold text-stone-700 text-sm">{p.name}</div>
+                           <div className="text-[10px] text-stone-400">{p.department}</div>
+                        </div>
+                     </div>
+                     <div className={`text-lg font-bold text-${colorTheme}-600`}>{p.days} <span className="text-xs text-stone-400 font-normal">天</span></div>
+                  </div>
+               ))}
+               {personStats.length === 0 && <div className="p-8 text-center text-stone-300 text-sm">無資料</div>}
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    // SettingsView Component
+    const SettingsView = ({ settings, onUpdateSettings, onResetData, apiUrl, onSaveApiUrl, isResetting }) => {
+      const [tempUrl, setTempUrl] = useState(apiUrl || '');
+
+      const handleReset = () => {
+        if (!apiUrl) {
+            alert("請先設定 Google Script API 網址");
+            return;
+        }
+        if (window.confirm("確定要重置新年度資料嗎？這將會清除雲端所有請假紀錄。此動作無法復原！")) {
+          onResetData();
+        }
+      };
+
+      const handleSaveUrl = () => {
+         onSaveApiUrl(tempUrl);
+         alert("API 網址已儲存");
+      };
+
+      return (
+        <div className="space-y-6 pb-24 animate-fade-in">
+          
+          {/* API Config Section */}
+           <div className="bg-white rounded-2xl shadow-sm border border-stone-100 overflow-hidden">
+             <div className="p-4 border-b border-stone-50 bg-stone-50/50 flex items-center gap-2">
+               <LinkIcon size={18} className="text-stone-400"/>
+               <h3 className="text-sm font-bold text-stone-700">Google Script API 連線</h3>
+            </div>
+            <div className="p-6 space-y-3">
+              <p className="text-xs text-stone-400">
+                請輸入 Google Apps Script 部署後的 Web App URL，以便同步資料。
+              </p>
+              <input 
+                 type="text" 
+                 value={tempUrl}
+                 onChange={(e) => setTempUrl(e.target.value)}
+                 placeholder="https://script.google.com/macros/s/..."
+                 className="w-full p-2 text-xs bg-stone-50 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-stone-400 break-all"
+              />
+              <Button variant="secondary" colorTheme={settings.primaryColor} className="w-full" onClick={handleSaveUrl}>
+                 <Save size={16} /> 儲存設定
+              </Button>
+            </div>
+          </div>
+
+          {/* Theme Section */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-100 overflow-hidden">
+            <div className="p-4 border-b border-stone-50 bg-stone-50/50 flex items-center gap-2">
+               <Palette size={18} className="text-stone-400"/>
+               <h3 className="text-sm font-bold text-stone-700">主題色彩</h3>
+            </div>
+            <div className="p-6 grid grid-cols-2 gap-4">
+              {THEMES.map((theme) => (
+                <button
+                  key={theme.value}
+                  onClick={() => onUpdateSettings({ ...settings, primaryColor: theme.value })}
+                  className={`p-3 rounded-xl border flex items-center gap-3 transition-all ${
+                    settings.primaryColor === theme.value
+                      ? `border-${theme.value}-500 bg-${theme.value}-50 ring-1 ring-${theme.value}-200`
+                      : 'border-stone-100 hover:border-stone-300'
+                  }`}
+                >
+                  <div className={`w-6 h-6 rounded-full bg-${theme.value}-500`}></div>
+                  <span className={`text-sm font-medium ${theme.class}`}>{theme.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Font Size Section */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-100 overflow-hidden">
+            <div className="p-4 border-b border-stone-50 bg-stone-50/50 flex items-center gap-2">
+               <Type size={18} className="text-stone-400"/>
+               <h3 className="text-sm font-bold text-stone-700">字體大小</h3>
+            </div>
+            <div className="p-6 flex gap-4">
+               <button 
+                 onClick={() => onUpdateSettings({ ...settings, fontSize: 'normal' })}
+                 className={`flex-1 p-3 rounded-xl border text-sm font-medium transition-all ${settings.fontSize === 'normal' ? 'bg-stone-800 text-white border-stone-800' : 'bg-white text-stone-600 border-stone-200'}`}
+                >
+                 標準
+               </button>
+               <button 
+                 onClick={() => onUpdateSettings({ ...settings, fontSize: 'large' })}
+                 className={`flex-1 p-3 rounded-xl border text-lg font-medium transition-all ${settings.fontSize === 'large' ? 'bg-stone-800 text-white border-stone-800' : 'bg-white text-stone-600 border-stone-200'}`}
+                >
+                 較大
+               </button>
+            </div>
+          </div>
+
+          {/* Data Management */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-100 overflow-hidden">
+             <div className="p-4 border-b border-stone-50 bg-stone-50/50 flex items-center gap-2">
+               <Trash2 size={18} className="text-stone-400"/>
+               <h3 className="text-sm font-bold text-stone-700">資料管理</h3>
+            </div>
+            <div className="p-6">
+              <p className="text-xs text-stone-400 mb-4">
+                新年度開始時，您可以使用此功能清除上一年度的所有請假資料。此動作會連線到雲端刪除，且無法復原。
+              </p>
+              <Button 
+                variant="danger" 
+                colorTheme={settings.primaryColor} 
+                className="w-full"
+                onClick={handleReset}
+                isLoading={isResetting}
+              >
+                {isResetting ? '清除中...' : '重置新年度資料 (1/1)'}
+              </Button>
+            </div>
+          </div>
+
+           <div className="text-center text-xs text-stone-300 mt-8">
+              ZenLeaf v1.1.0 (Cloud Sync)
+           </div>
+        </div>
+      );
+    };
+
+    // --- App Component ---
+    const App = () => {
+      const [view, setView] = useState('calendar');
+      const [leaves, setLeaves] = useState([]);
+      const [settings, setSettings] = useState({
+        primaryColor: 'stone',
+        fontSize: 'normal',
+      });
+      const [apiUrl, setApiUrl] = useState('');
+      const [isLoading, setIsLoading] = useState(false);
+      const [isSubmitting, setIsSubmitting] = useState(false);
+      const [isResetting, setIsResetting] = useState(false);
+
+      // Load Settings & API URL
+      useEffect(() => {
+        const savedSettings = localStorage.getItem('zenleaf_settings');
+        const savedApiUrl = localStorage.getItem('zenleaf_api_url');
+        if (savedSettings) setSettings(JSON.parse(savedSettings));
+        if (savedApiUrl) setApiUrl(savedApiUrl);
+      }, []);
+
+      useEffect(() => {
+        localStorage.setItem('zenleaf_settings', JSON.stringify(settings));
+      }, [settings]);
+
+      const handleSaveApiUrl = (url) => {
+          setApiUrl(url);
+          localStorage.setItem('zenleaf_api_url', url);
+          // Initial fetch if url is saved
+          fetchLeaves(url);
+      };
+
+      // Fetch Data
+      const fetchLeaves = useCallback(async (url = apiUrl) => {
+        if (!url) return;
+        setIsLoading(true);
+        try {
+          const response = await fetch(url + '?action=read');
+          const data = await response.json();
+          if (Array.isArray(data)) {
+            setLeaves(data);
+          } else {
+             console.error("Invalid data format", data);
+          }
+        } catch (error) {
+          console.error("Failed to fetch leaves:", error);
+          alert("讀取資料失敗，請檢查網路或 API 網址");
+        } finally {
+          setIsLoading(false);
+        }
+      }, [apiUrl]);
+
+      // Initial Fetch on Load
+      useEffect(() => {
+          if (apiUrl) {
+              fetchLeaves();
+          }
+      }, [apiUrl, fetchLeaves]);
+
+      // Add Leave (POST)
+      const handleAddLeave = async (record) => {
+        if (!apiUrl) {
+            alert("請先至設定頁面設定 API 網址");
+            return;
+        }
+
+        setIsSubmitting(true);
+        const newRecord = {
+          ...record,
+          id: crypto.randomUUID(),
+          action: 'add'
+        };
+
+        try {
+           // Use no-cors or standard depending on GAS deployment. 
+           // For retrieving response, we use standard fetch. CORS must be handled by GAS (doGet/doPost returning correct headers or using proper content type).
+           // Google Apps Script Web App "text/plain" or "application/json" output usually handles CORS automatically if deployed as "Me" and access "Anyone".
+           // However, POST requests to GAS often involve redirects (302) which fetch follows but loses body if not careful, 
+           // but `ContentService.createTextOutput` usually works fine.
+           
+           // We use stringify for body to match GAS `JSON.parse(e.postData.contents)`
+           const response = await fetch(apiUrl, {
+             method: 'POST',
+             body: JSON.stringify(newRecord)
+           });
+           
+           const result = await response.json();
+           
+           if (result.status === 'success') {
+               // Optimistic update or refetch
+               await fetchLeaves(); 
+               setView('calendar');
+           } else {
+               alert("新增失敗: " + (result.message || '未知錯誤'));
+           }
+
+        } catch (error) {
+           console.error("Error adding leave:", error);
+           alert("連線錯誤，請稍後再試");
+        } finally {
+           setIsSubmitting(false);
+        }
+      };
+
+      // Reset Data (POST)
+      const handleReset = async () => {
+        if (!apiUrl) return;
+        setIsResetting(true);
+        try {
+            const response = await fetch(apiUrl, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'reset' })
+            });
+            const result = await response.json();
+             if (result.status === 'success') {
+               setLeaves([]);
+               alert("資料已重置完成，新年快樂！");
+           } else {
+               alert("重置失敗");
+           }
+        } catch(error) {
+            console.error(error);
+            alert("重置連線失敗");
+        } finally {
+            setIsResetting(false);
+        }
+      };
+
+      const NavItem = ({ mode, icon: Icon, label }) => (
+        <button
+          onClick={() => setView(mode)}
+          className={`flex flex-col items-center justify-center gap-1 transition-all duration-300 ${
+            view === mode 
+              ? `text-${settings.primaryColor}-600 scale-105` 
+              : 'text-stone-400 hover:text-stone-500'
+          }`}
+        >
+          <Icon size={24} strokeWidth={view === mode ? 2.5 : 2} />
+          <span className="text-[10px] font-medium">{label}</span>
+        </button>
+      );
+
+      return (
+        <div className={`min-h-screen bg-zen-bg font-sans selection:bg-${settings.primaryColor}-100 selection:text-${settings.primaryColor}-900 ${settings.fontSize === 'large' ? 'text-lg' : 'text-base'}`}>
+          
+          <header className={`fixed top-0 left-0 right-0 h-16 bg-white/80 backdrop-blur-md z-20 flex items-center justify-between px-6 border-b border-stone-100`}>
+            <div className="flex items-center gap-2">
+                <div className={`w-8 h-8 rounded-lg bg-${settings.primaryColor}-600 flex items-center justify-center text-white shadow-lg shadow-${settings.primaryColor}-200`}>
+                    <span className="font-bold">Z</span>
+                </div>
+                <h1 className="font-bold text-stone-700 tracking-tight">ZenLeaf</h1>
+            </div>
+            <div className="flex items-center gap-2">
+               {!apiUrl && <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" title="未連線"></div>}
+               <div className="text-xs font-medium text-stone-400 bg-stone-100 px-3 py-1 rounded-full">
+                   {new Date().toLocaleDateString()}
+               </div>
+            </div>
+          </header>
+
+          <main className="pt-20 px-4 md:max-w-md md:mx-auto min-h-screen">
+            {view === 'calendar' && (
+                <CalendarView 
+                    leaves={leaves} 
+                    colorTheme={settings.primaryColor} 
+                    isLoading={isLoading} 
+                    onRefresh={() => fetchLeaves()}
+                />
+            )}
+            {view === 'stats' && <StatsView leaves={leaves} colorTheme={settings.primaryColor} />}
+            {view === 'add' && (
+              <LeaveForm 
+                onSubmit={handleAddLeave} 
+                onCancel={() => setView('calendar')} 
+                colorTheme={settings.primaryColor}
+                isSubmitting={isSubmitting}
+              />
+            )}
+            {view === 'settings' && (
+              <SettingsView 
+                settings={settings} 
+                onUpdateSettings={setSettings} 
+                onResetData={handleReset} 
+                apiUrl={apiUrl}
+                onSaveApiUrl={handleSaveApiUrl}
+                isResetting={isResetting}
+              />
+            )}
+          </main>
+
+          <nav className="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-xl border-t border-stone-100 px-6 py-3 pb-safe z-30">
+            <div className="flex justify-between items-center md:max-w-md md:mx-auto">
+              <NavItem mode="calendar" icon={Calendar} label="行事曆" />
+              <NavItem mode="stats" icon={BarChart2} label="統計" />
+              
+              <div className="-mt-8">
+                <button
+                  onClick={() => setView('add')}
+                  className={`w-14 h-14 rounded-full bg-${settings.primaryColor}-600 text-white shadow-lg shadow-${settings.primaryColor}-200 flex items-center justify-center transition-transform hover:scale-105 active:scale-95`}
+                >
+                  <Plus size={28} />
+                </button>
+              </div>
+
+              <NavItem mode="settings" icon={Settings} label="設定" />
+            </div>
+          </nav>
+
+        </div>
+      );
+    };
+
+    const root = createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
